@@ -1,7 +1,7 @@
 // ==UserScript==
 
 // @name         More Awesome Azure DevOps (userscript)
-// @version      3.13.3
+// @version      3.14.0
 // @author       Alejandro Barreto (NI)
 // @description  Makes general improvements to the Azure DevOps experience, particularly around pull requests. Also contains workflow improvements for NI engineers.
 // @license      MIT
@@ -104,10 +104,10 @@
         'agent-arbitration-status-off': 'Off',
       });
 
-      eus.showTipOnce('release-2026-09-09', 'New in the AzDO userscript', `
-        <p>Highlights from the 2026-09-09 update!</p>
+      eus.showTipOnce('release-2026-12-11', 'New in the AzDO userscript', `
+        <p>Highlights from the 2026-12-11 update!</p>
         <ul>
-          <li>Label watchers in the Reviewers list on PRs (#268)</li>
+          <li>TODO: Update before completing PR</li>
         </ul>
         <p>Comments, bugs, suggestions? File an issue on <a href="https://github.com/alejandro5042/azdo-userscripts" target="_blank">GitHub</a> 🧡</p>
       `);
@@ -1285,6 +1285,7 @@
           conditionallyAddBypassReminderAsync();
         }
       }
+      syncTagReviewersButton();
 
       if (/\/(pullrequests)/i.test(window.location.pathname)) {
         addOrgPRLink();
@@ -2887,6 +2888,376 @@
     }
 
     return ownersInfo;
+  }
+
+  // ===== Tag PR Reviewers (Copy @mentions) =====
+  // Adds a "Copy @mentions" button to the PR Reviewers header row to copy comma-separated
+  // @<GUID> mentions for all active reviewers (excluding yourself) to the clipboard.
+  const TAG_REVIEWERS_BUTTON_ATTR = 'data-azdo-tag-reviewers-button';
+  const TAG_REVIEWERS_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const TAG_REVIEWERS_HEADING_RE = /^reviewers$/i;
+  const TAG_REVIEWERS_ADD_LABEL_RE = /^add(?:\s+reviewers?)?$/i;
+  const TAG_REVIEWERS_PROSE_EXCLUDE = '.repos-pr-header, .markdown-content, .repos-discussion-comment, .repos-pr-description-card, pre, code';
+  let tagReviewersStateVersion = 0;
+
+  function getTagReviewersPrId() {
+    const match = window.location.pathname.match(/\/_git\/[^/]+\/pullrequest\/(\d+)(?:\/|$)/i);
+    return match ? match[1] : null;
+  }
+
+  async function fetchReviewersForMention(prId) {
+    const baseUrl = azdoApiBaseUrl.replace(/\/+$/, '');
+    const response = await fetch(`${baseUrl}/_apis/git/pullrequests/${encodeURIComponent(prId)}?api-version=7.1`, {
+      credentials: 'same-origin',
+      headers: {
+        Accept: 'application/json',
+        'X-TFS-FedAuthRedirect': 'Suppress',
+      },
+    });
+    const contentType = (response.headers.get('content-type') || '').toLowerCase();
+    const isJson = contentType.includes('application/json');
+    const body = isJson
+      ? await response.json().catch(() => null)
+      : await response.text().catch(() => '');
+
+    // AzDO returns 203 with an HTML login page when browser session cookies expire.
+    if (response.status === 401 || response.status === 203 || (!isJson && response.ok)) {
+      throw new Error('Azure DevOps session expired or not authenticated. Refresh the page and try again.');
+    }
+    if (!response.ok) {
+      let detail = response.statusText;
+      if (body && typeof body === 'object' && body.message) {
+        detail = body.message;
+      } else if (typeof body === 'string' && body.trim()) {
+        detail = body.trim().slice(0, 200);
+      }
+      throw new Error(`HTTP ${response.status}${detail ? `: ${detail}` : ''}`);
+    }
+
+    const rawReviewers = Array.isArray(body && body.reviewers) ? body.reviewers : [];
+    const selfId = currentUser && typeof currentUser.id === 'string' && TAG_REVIEWERS_UUID_RE.test(currentUser.id)
+      ? currentUser.id.toUpperCase()
+      : null;
+    const selfUniqueName = !selfId && currentUser && typeof currentUser.uniqueName === 'string'
+      ? currentUser.uniqueName.toLowerCase()
+      : null;
+    const seen = new Set();
+    const required = [];
+    const optional = [];
+
+    for (const reviewer of rawReviewers) {
+      if (
+        reviewer
+        && typeof reviewer.id === 'string'
+        && TAG_REVIEWERS_UUID_RE.test(reviewer.id)
+        && !reviewer.hasDeclined
+        && !reviewer.inactive
+        && !reviewer.isDeletedInOrigin
+      ) {
+        const id = reviewer.id.toUpperCase();
+        const isSelf = (selfId && id === selfId)
+          || (selfUniqueName && typeof reviewer.uniqueName === 'string' && reviewer.uniqueName.toLowerCase() === selfUniqueName);
+        if (!isSelf && !seen.has(id)) {
+          seen.add(id);
+          const entry = {
+            id,
+            displayName: (typeof reviewer.displayName === 'string' && reviewer.displayName.trim())
+              || (typeof reviewer.uniqueName === 'string' && reviewer.uniqueName.trim())
+              || id,
+          };
+          if (reviewer.isRequired) {
+            required.push(entry);
+          } else {
+            optional.push(entry);
+          }
+        }
+      }
+    }
+
+    return { reviewers: required.concat(optional), hadRawReviewers: rawReviewers.length > 0 };
+  }
+
+  async function copyTextToClipboard(text) {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(text);
+        return;
+      } catch (e) {
+        // Fall back to execCommand below if Clipboard API rejects after async fetch.
+      }
+    }
+
+    const helper = document.createElement('textarea');
+    helper.value = text;
+    helper.setAttribute('readonly', '');
+    Object.assign(helper.style, {
+      position: 'fixed',
+      top: '-9999px',
+      left: '-9999px',
+      opacity: '0',
+    });
+    document.body.append(helper);
+    helper.select();
+    let copied = false;
+    try {
+      copied = typeof document.execCommand === 'function' && document.execCommand('copy');
+    } finally {
+      helper.remove();
+    }
+    if (!copied) {
+      throw new Error('Browser blocked clipboard access.');
+    }
+  }
+
+  function setTagReviewersButtonState(button, busy) {
+    const btn = button;
+    const label = btn.querySelector('.bolt-button-text');
+    btn.disabled = busy;
+    btn.classList.toggle('disabled', busy);
+    btn.classList.toggle('enabled', !busy);
+    if (label) label.textContent = busy ? 'Copying...' : 'Copy @mentions';
+  }
+
+  function getTagReviewersButtonLabel(button) {
+    const textEl = button.querySelector('.bolt-button-text');
+    if (textEl) return textEl.textContent.trim();
+    let text = '';
+    for (const node of button.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) {
+        text += node.nodeValue;
+      } else if (
+        node.nodeType === Node.ELEMENT_NODE
+        && node.getAttribute('aria-hidden') !== 'true'
+        && !node.classList.contains('fabric-icon')
+        && !node.classList.contains('bowtie-icon')
+      ) {
+        text += node.textContent;
+      }
+    }
+    return text.trim();
+  }
+
+  function isAddReviewerButton(button) {
+    if (!button || button.hasAttribute(TAG_REVIEWERS_BUTTON_ATTR)) return false;
+    return TAG_REVIEWERS_ADD_LABEL_RE.test(getTagReviewersButtonLabel(button))
+      || TAG_REVIEWERS_ADD_LABEL_RE.test((button.getAttribute('aria-label') || '').trim());
+  }
+
+  function findAddReviewerButton(container) {
+    return Array.from(container.querySelectorAll('button, [role="button"]')).find(isAddReviewerButton) || null;
+  }
+
+  function findTagReviewersAnchor() {
+    const candidates = [];
+    const seen = new Set();
+
+    const prioritized = document.querySelectorAll(
+      '[role="heading"], h1, h2, h3, h4, h5, h6, .bolt-header-title, '
+      + '.title-xs, .title-s, .title-m, .title-l, .body-l, .body-xl, .font-weight-semibold',
+    );
+    for (const el of prioritized) {
+      if (
+        !el.closest(TAG_REVIEWERS_PROSE_EXCLUDE)
+        && TAG_REVIEWERS_HEADING_RE.test((el.textContent || '').trim())
+        && !seen.has(el)
+      ) {
+        seen.add(el);
+        candidates.push(el);
+      }
+    }
+
+    // Fallback for unstyled/plain labels sitting next to an Add button or reviewer rows.
+    for (const el of document.querySelectorAll('div, span')) {
+      if (
+        el.children.length === 0
+        && !el.closest(TAG_REVIEWERS_PROSE_EXCLUDE)
+        && !seen.has(el)
+        && TAG_REVIEWERS_HEADING_RE.test((el.textContent || '').trim())
+      ) {
+        let parent = el.parentElement;
+        for (let depth = 0; depth < 4 && parent && parent !== document.body; depth += 1) {
+          if (findAddReviewerButton(parent) || parent.querySelector('.repos-reviewer')) {
+            seen.add(el);
+            candidates.push(el);
+            break;
+          }
+          parent = parent.parentElement;
+        }
+      }
+    }
+
+    if (candidates.length === 0) return null;
+
+    for (const heading of candidates) {
+      let container = heading.parentElement;
+      for (let depth = 0; depth < 4 && container && container !== document.body; depth += 1) {
+        if (container.matches('.repos-pr-header, .repos-pr-details-page, main')) break;
+        const addButton = findAddReviewerButton(container);
+        if (addButton) {
+          const wrapper = addButton.closest('.bolt-expandable-button, .bolt-split-button');
+          const target = wrapper && wrapper.parentElement ? wrapper : addButton;
+          if (target && target.parentElement) {
+            return { mode: 'before', element: target, heading };
+          }
+        }
+        container = container.parentElement;
+      }
+    }
+
+    // Fallback for completed/read-only PRs where the Add button is not rendered.
+    const heading = candidates[0];
+    let headerRow = heading.closest('.bolt-header, .bolt-card-header, .flex-row');
+    if (!headerRow && heading.parentElement && heading.parentElement !== document.body) {
+      headerRow = heading.parentElement;
+    }
+    if (!headerRow) return null;
+
+    const commandGroup = headerRow.querySelector('.bolt-header-commandbar-button-group, .bolt-button-group');
+    return { mode: 'append', element: commandGroup || headerRow, heading };
+  }
+
+  function updateTagReviewersButtonSpacing(button, heading) {
+    const btn = button;
+    const parent = btn.parentElement;
+    const parentStyle = parent ? getComputedStyle(parent) : null;
+    const nextSibling = btn.nextElementSibling;
+    const sharesRowWithHeading = Boolean(heading && parent && parent.contains(heading));
+
+    if (sharesRowWithHeading && parentStyle) {
+      const justify = parentStyle.justifyContent || '';
+      const needsAutoLeft = !nextSibling
+        || justify === 'space-between'
+        || justify === 'space-around'
+        || justify === 'space-evenly';
+      btn.style.marginLeft = needsAutoLeft ? 'auto' : '';
+    } else {
+      btn.style.marginLeft = '';
+    }
+
+    if (!nextSibling) {
+      btn.style.marginRight = '';
+      return;
+    }
+
+    const siblingStyle = getComputedStyle(nextSibling);
+    const hasGap = parentStyle && (
+      (parseFloat(parentStyle.columnGap) || 0) > 0
+      || (parseFloat(parentStyle.gap) || 0) > 0
+    );
+    const hasSiblingMargin = (parseFloat(siblingStyle.marginLeft) || 0) > 0;
+    btn.style.marginRight = (hasGap || hasSiblingMargin) ? '' : '8px';
+  }
+
+  function createTagReviewersButton() {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute(TAG_REVIEWERS_BUTTON_ATTR, 'true');
+    button.className = 'bolt-button enabled bolt-focus-treatment';
+    button.title = 'Copy comma-separated @mentions for all PR reviewers to clipboard';
+    button.style.whiteSpace = 'nowrap';
+
+    const label = document.createElement('span');
+    label.className = 'bolt-button-text body-m';
+    label.textContent = 'Copy @mentions';
+    button.append(label);
+
+    button.addEventListener('click', async () => {
+      if (button.disabled) return;
+      const prId = getTagReviewersPrId();
+      if (!prId) return;
+
+      tagReviewersStateVersion += 1;
+      const requestVersion = tagReviewersStateVersion;
+      setTagReviewersButtonState(button, true);
+
+      try {
+        const { reviewers, hadRawReviewers } = await fetchReviewersForMention(prId);
+        if (tagReviewersStateVersion !== requestVersion || !button.isConnected) return;
+
+        if (reviewers.length === 0) {
+          eus.toast.fire({
+            icon: 'info',
+            text: hadRawReviewers
+              ? `No other active reviewers to tag on PR #${prId}.`
+              : `No reviewers found on PR #${prId}.`,
+            timer: 6000,
+          });
+          return;
+        }
+
+        await copyTextToClipboard(reviewers.map(r => `@<${r.id}>`).join(', '));
+        if (tagReviewersStateVersion !== requestVersion || !button.isConnected) return;
+
+        const names = reviewers.map(r => r.displayName);
+        const summary = names.length <= 5
+          ? names.join(', ')
+          : `${names.slice(0, 5).join(', ')}, and ${names.length - 5} more`;
+        eus.toast.fire({
+          icon: 'success',
+          text: `Copied ${reviewers.length} reviewer ${reviewers.length === 1 ? 'tag' : 'tags'}: ${summary}`,
+          timer: 6000,
+        });
+      } catch (err) {
+        error('[azdo-tag-reviewers]', err);
+        if (tagReviewersStateVersion === requestVersion && button.isConnected) {
+          eus.toast.fire({
+            icon: 'error',
+            text: `Failed to copy reviewer tags: ${err instanceof Error ? err.message : String(err)}`,
+            timer: 10000,
+          });
+        }
+      } finally {
+        if (tagReviewersStateVersion === requestVersion && button.isConnected) {
+          setTagReviewersButtonState(button, false);
+        }
+      }
+    });
+
+    return button;
+  }
+
+  function syncTagReviewersButton() {
+    const prId = getTagReviewersPrId();
+    const existing = document.querySelector(`button[${TAG_REVIEWERS_BUTTON_ATTR}="true"]`);
+
+    if (!prId) {
+      if (existing) {
+        tagReviewersStateVersion += 1;
+        existing.remove();
+      }
+      return;
+    }
+
+    const next = existing && existing.nextElementSibling;
+    const isAnchoredBeforeAdd = Boolean(next && (isAddReviewerButton(next) || findAddReviewerButton(next)));
+    if (existing && existing.dataset.prId === prId && isAnchoredBeforeAdd) {
+      return;
+    }
+
+    const anchor = findTagReviewersAnchor();
+    if (!anchor) return;
+
+    const button = existing || createTagReviewersButton();
+    if (button.dataset.prId !== prId) {
+      tagReviewersStateVersion += 1;
+      button.dataset.prId = prId;
+      setTagReviewersButtonState(button, false);
+    }
+
+    let moved = !existing;
+    if (anchor.mode === 'before') {
+      if (button.nextElementSibling !== anchor.element) {
+        anchor.element.before(button);
+        moved = true;
+      }
+    } else if (button.parentElement !== anchor.element || anchor.element.lastElementChild !== button) {
+      anchor.element.append(button);
+      moved = true;
+    }
+
+    if (moved) {
+      updateTagReviewersButtonSpacing(button, anchor.heading);
+    }
   }
 
   main();
