@@ -107,7 +107,7 @@
       eus.showTipOnce('release-2026-12-11', 'New in the AzDO userscript', `
         <p>Highlights from the 2026-12-11 update!</p>
         <ul>
-          <li>TODO: Update before completing PR</li>
+          <li>Add "Copy @mentions" button for PR reviewers (#272)</li>
         </ul>
         <p>Comments, bugs, suggestions? File an issue on <a href="https://github.com/alejandro5042/azdo-userscripts" target="_blank">GitHub</a> 🧡</p>
       `);
