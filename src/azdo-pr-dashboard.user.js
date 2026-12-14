@@ -104,8 +104,8 @@
         'agent-arbitration-status-off': 'Off',
       });
 
-      eus.showTipOnce('release-2026-12-11', 'New in the AzDO userscript', `
-        <p>Highlights from the 2026-12-11 update!</p>
+      eus.showTipOnce('release-2026-12-14', 'New in the AzDO userscript', `
+        <p>Highlights from the 2026-12-14 update!</p>
         <ul>
           <li>Add "Copy @mentions" button for PR reviewers (#272)</li>
         </ul>
@@ -3076,11 +3076,13 @@
       ) {
         let parent = el.parentElement;
         for (let depth = 0; depth < 4 && parent && parent !== document.body; depth += 1) {
+          if (parent.matches('.repos-pr-header, .repos-pr-details-page, .repos-overview-right-pane, main')) break;
           if (findAddReviewerButton(parent) || parent.querySelector('.repos-reviewer')) {
             seen.add(el);
             candidates.push(el);
             break;
           }
+          if (parent.matches('.bolt-card')) break;
           parent = parent.parentElement;
         }
       }
@@ -3091,7 +3093,7 @@
     for (const heading of candidates) {
       let container = heading.parentElement;
       for (let depth = 0; depth < 4 && container && container !== document.body; depth += 1) {
-        if (container.matches('.repos-pr-header, .repos-pr-details-page, main')) break;
+        if (container.matches('.repos-pr-header, .repos-pr-details-page, .repos-overview-right-pane, main')) break;
         const addButton = findAddReviewerButton(container);
         if (addButton) {
           const wrapper = addButton.closest('.bolt-expandable-button, .bolt-split-button');
@@ -3100,6 +3102,7 @@
             return { mode: 'before', element: target, heading };
           }
         }
+        if (container.matches('.bolt-header, .bolt-card-header, .bolt-card')) break;
         container = container.parentElement;
       }
     }
@@ -3172,7 +3175,7 @@
 
       try {
         const { reviewers, hadRawReviewers } = await fetchReviewersForMention(prId);
-        if (tagReviewersStateVersion !== requestVersion || !button.isConnected) return;
+        if (tagReviewersStateVersion !== requestVersion || !button.isConnected || getTagReviewersPrId() !== prId) return;
 
         if (reviewers.length === 0) {
           eus.toast.fire({
@@ -3186,7 +3189,7 @@
         }
 
         await copyTextToClipboard(reviewers.map(r => `@<${r.id}>`).join(', '));
-        if (tagReviewersStateVersion !== requestVersion || !button.isConnected) return;
+        if (tagReviewersStateVersion !== requestVersion || !button.isConnected || getTagReviewersPrId() !== prId) return;
 
         const names = reviewers.map(r => r.displayName);
         const summary = names.length <= 5
@@ -3199,7 +3202,7 @@
         });
       } catch (err) {
         error('[azdo-tag-reviewers]', err);
-        if (tagReviewersStateVersion === requestVersion && button.isConnected) {
+        if (tagReviewersStateVersion === requestVersion && button.isConnected && getTagReviewersPrId() === prId) {
           eus.toast.fire({
             icon: 'error',
             text: `Failed to copy reviewer tags: ${err instanceof Error ? err.message : String(err)}`,
