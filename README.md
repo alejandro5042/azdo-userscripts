@@ -60,6 +60,10 @@ Reviewers on a PR are annotated with an **Out of Office** label when their Micro
 
 This is looked up live per-reviewer via the Microsoft Graph [presence API](https://learn.microsoft.com/en-us/graph/api/presence-get), so it is always current. For NI/Emerson accounts it works with no setup — the script signs you in silently using a shared, single-tenant Azure AD app registration the first time you view a PR. Reviewers that can't be resolved simply show no label.
 
+### Copy reviewer @mentions
+
+A **Copy @mentions** button is added next to **Add** in the pull request **Reviewers** section to copy comma-separated `@<GUID>` mentions for all active reviewers (excluding yourself) to the clipboard.
+
 ### Overall
 
 - Scrollbars throughout the site will now match the current Azure DevOps color theme
