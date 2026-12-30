@@ -1,7 +1,7 @@
 // ==UserScript==
 
 // @name         More Awesome Azure DevOps (userscript)
-// @version      3.14.0
+// @version      3.15.0
 // @author       Alejandro Barreto (NI)
 // @description  Makes general improvements to the Azure DevOps experience, particularly around pull requests. Also contains workflow improvements for NI engineers.
 // @license      MIT
@@ -1330,7 +1330,8 @@
       cursor: help !important;
     }
     .pr-annotation.file-count,
-    .pr-annotation.build-status {
+    .pr-annotation.build-status,
+    .pr-annotation.copilot-review {
       background: #fff4 !important;
       min-width: 8ex;
     }`);
@@ -1961,6 +1962,7 @@
       await annotateBugsOnPullRequestRow(row, pr);
       await annotateFileCountOnPullRequestRow(row, pr);
       await annotateBuildStatusOnPullRequestRow(row, pr);
+      await annotateCopilotReviewOnPullRequestRow(row, pr);
       annotateSourceBranchOnPullRequestRow(row, pr);
 
       if (votes.userVote === 0 && votes.missingVotes === 1 && votes.userIsRequired && !votes.userHasDeclined) {
@@ -1982,6 +1984,7 @@
       await annotateBugsOnPullRequestRow(row, pr);
       await annotateFileCountOnPullRequestRow(row, pr);
       await annotateBuildStatusOnPullRequestRow(row, pr);
+      await annotateCopilotReviewOnPullRequestRow(row, pr);
       annotateSourceBranchOnPullRequestRow(row, pr);
     }
   }
@@ -2131,6 +2134,34 @@
     const tooltip = _.map(builds, 'description').join('\n');
     const label = `<span aria-hidden="true" class="contributed-icon flex-noshrink fabric-icon ms-Icon--Build"></span>&nbsp;${state}`;
     annotatePullRequestLabel(row, 'build-status', tooltip, label);
+  }
+
+  // Azure DevOps records the progress of a Copilot code review in system threads on the PR. The newest one tells us where the review stands.
+  async function annotateCopilotReviewOnPullRequestRow(row, pr) {
+    const threads = (await $.get(`${pr.url}/threads?api-version=5.0`)).value;
+    const latestUpdate = _(threads)
+      .filter(t => !t.isDeleted && _.get(t, 'properties.CodeReviewThreadType.$value') === 'CopilotReviewUpdate')
+      .sortBy(t => Date.parse(t.publishedDate))
+      .last();
+
+    // Copilot isn't available or wasn't asked to review this PR.
+    if (!latestUpdate) return;
+
+    const status = _.get(latestUpdate, 'properties.CopilotReviewStatus.$value');
+    const message = _.get(latestUpdate, 'comments[0].content', '');
+
+    let state;
+    if (status === 'Completed' || status === 'CompletedNoComments') {
+      state = '✔️';
+    } else if (status === 'Requested' || status === 'InProgress') {
+      state = '▶️';
+    } else if (!status && /skipped/i.test(message)) {
+      state = '⏭️';
+    } else {
+      state = '❌';
+    }
+
+    annotatePullRequestLabel(row, 'copilot-review', message || `Copilot review: ${status}`, `🤖&nbsp;${state}`);
   }
 
   function annotateSourceBranchOnPullRequestRow(row, pr) {
