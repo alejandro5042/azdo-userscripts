@@ -19,6 +19,8 @@ By default, Violentmonkey will auto-update scripts from the original install loc
 - Reviews where you are the last reviewer are marked "Last Reviewer" in red
 - Reviews show how many files you need to review
 - Reviews show build status (if it's empty, there isn't a merge commit or a build configured)
+- Reviews show the state of the GitHub Copilot code review: 🤖 ✔️ finished, 🤖 ▶️ still running, 🤖 ⏭️ skipped, 🤖 ❌ anything else (if it's empty, Copilot wasn't asked to review). Hover for details.
+    - ![Copilot review status in the pull request list.](assets/copilot-review-status.png)
 - If a PR has bug work items associated with it, we add a label with the severity of such bugs (if SEV == 1 or 2)
 - Repo pull request listings will also link to the overall account-wide PR dashboard
 - Each PR is annotated with source branch name.
